@@ -1,9 +1,64 @@
+import os
+import shutil
+import subprocess
+import tempfile
+from typing import List, Dict, Any, Set, Tuple
+
 import librosa
 import numpy as np
-from typing import List, Dict, Any, Set
+import soundfile as sf
+
 from .base import BasePitchTracker
 
 HOP_LENGTH = 512
+SAMPLE_RATE = 22050
+FFMPEG_TIMEOUT_SECONDS = 30
+
+
+class AudioDecodeError(RuntimeError):
+    """Raised when an audio file can't be decoded in any supported way."""
+
+
+def load_audio(audio_path, sr: int = SAMPLE_RATE, duration: float = None) -> Tuple[np.ndarray, int]:
+    """Load mono audio, falling back to ffmpeg for formats libsndfile can't read.
+
+    librosa >= 1.0 only reads what libsndfile supports (WAV, FLAC, OGG, MP3),
+    so AAC/.m4a files (e.g. iPhone Voice Memos) are converted to WAV with
+    ffmpeg first. ffmpeg is installed on Streamlit Cloud via packages.txt.
+    """
+    try:
+        return librosa.load(audio_path, sr=sr, duration=duration)
+    except sf.LibsndfileError as err:
+        if not isinstance(audio_path, (str, os.PathLike)):
+            raise AudioDecodeError(f"Unsupported audio format: {err}") from err
+        original_error = err
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise AudioDecodeError(
+            "This audio format needs ffmpeg, which isn't installed."
+        ) from original_error
+
+    fd, wav_path = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        cmd = [ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", os.fspath(audio_path)]
+        if duration is not None:
+            cmd += ["-t", str(duration)]
+        cmd += ["-ac", "1", "-ar", str(sr), "-f", "wav", wav_path]
+        result = subprocess.run(cmd, capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+        if result.returncode != 0:
+            raise AudioDecodeError(
+                f"ffmpeg could not decode the file: {result.stderr.decode(errors='replace').strip()}"
+            ) from original_error
+        return librosa.load(wav_path, sr=sr)
+    except subprocess.TimeoutExpired as err:
+        raise AudioDecodeError("Timed out converting the audio file.") from err
+    finally:
+        try:
+            os.remove(wav_path)
+        except OSError:
+            pass
 
 
 def midi_to_note_name(midi: int) -> str:
@@ -53,7 +108,7 @@ class LibrosaPyinTracker(BasePitchTracker):
     def transcribe(self, audio_path) -> List[Dict[str, Any]]:
         """Transcribe a path or file-like object into note segments."""
         # Load audio (downsample to 22050 Hz for standard speech/music analysis)
-        y, sr = librosa.load(audio_path, sr=22050, duration=self.max_duration)
+        y, sr = load_audio(audio_path, sr=SAMPLE_RATE, duration=self.max_duration)
         if len(y) == 0:
             return []
 
