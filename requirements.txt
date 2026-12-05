@@ -1,6 +1,9 @@
-streamlit>=1.39.0
-librosa>=0.10.0
-numpy
-scipy
-matplotlib
-soundfile
+# Exact versions tested together (Python 3.12). Upgrade deliberately:
+# bump a version, run `pytest`, then commit.
+streamlit==1.68.0
+librosa==1.0.1
+numba==0.68.1
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
+soundfile==0.14.0
