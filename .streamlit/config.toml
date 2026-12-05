@@ -1,0 +1,4 @@
+[server]
+# Recordings are analysed for at most 60 seconds, so large uploads only
+# waste memory. 10 MB is about 1 minute of CD-quality stereo WAV.
+maxUploadSize = 10
